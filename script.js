@@ -33,7 +33,7 @@ const FADE_IN_MS = 600;
 const MIN_MUSIC_BEFORE_VOICE_SEC = 5;
 let musicReadyForVoice = false;
 voiceAudio.volume = VOICE_MAX;
-music.volume = 0.035;
+music.volume = 0.12;
 
 music.addEventListener('timeupdate', () => {
   if (!musicReadyForVoice && (music.dataset.second === 'true' || music.currentTime > MIN_MUSIC_BEFORE_VOICE_SEC)) {

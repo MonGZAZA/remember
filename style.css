@@ -89,3 +89,6 @@ body:has(#letter:target){overflow:auto;height:auto}.continue-button{position:rel
 
 /* A quiet spread for the three presentation pages. */
 .chapter-heading{display:block}.chapter-heading>div{max-width:850px}.memory-stream .tan-triptych{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start;padding:0;margin:0;width:100%}.memory-stream.is-grid .tan-triptych{grid-column:1 / -1}.memory-stream .tan-triptych .tan-page{width:100%;margin:0;grid-column:auto;grid-row:auto;transform:none}.memory-stream .memory .memory-image,.memory-stream .memory:nth-child(even) .memory-image{padding-bottom:7px}.kyle-farewell{margin:95px auto 10px;text-align:center;color:#f0f2e9}.kyle-farewell p{font:italic clamp(32px,4vw,56px)/1.2 'DM Serif Display',serif;margin:0}.kyle-farewell cite{display:block;margin-top:18px;font:14px 'DM Sans',sans-serif;color:#d5e2d9}@media(max-width:700px){.memory-stream .tan-triptych{grid-template-columns:1fr;gap:12px}.kyle-farewell{margin-top:65px}.kyle-farewell p{font-size:35px}}
+
+/* Keep this short opening thought together on one line. */
+.chapter:first-child .chapter-heading h3.thai-quote{font-size:clamp(12px,3vw,40px);white-space:nowrap}

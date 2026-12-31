@@ -6,6 +6,7 @@ const loadingFill = document.querySelector('#loading-fill');
 const loadingStatus = document.querySelector('#loading-status');
 const loadingPrompt = document.querySelector('#loading-prompt');
 const scrollCue = document.querySelector('#scroll-cue');
+const albumSection = document.querySelector('#album');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const specialVoices = [...document.querySelectorAll('.special-voice')];
 const voicePool = [...document.querySelectorAll('.random-voice')];
@@ -220,6 +221,7 @@ window.addEventListener('scroll', () => {
   }
   if (!voiceEnabled) return;
   if (!cueActive) {
+    if (albumSection && scrollY < albumSection.offsetTop - innerHeight * 0.35) return;
     if (!canPlayVoice()) return;
     if (Date.now() - lastCueAt < 10000 || Math.abs(scrollY - lastCueY) < Math.max(700, innerHeight)) return;
     cueActive = true; lastCueAt = Date.now(); lastCueY = scrollY;
@@ -270,9 +272,14 @@ musicToggle.addEventListener('click', () => {
 });
 music.addEventListener('ended', () => {
   if (!music.dataset.second) {
-    music.dataset.second = 'true'; music.src = 'assets/personal/music-2-room.m4a';
-    if (musicEnabled) startMusic();
+    music.dataset.second = 'true';
+    music.src = 'assets/personal/music-2-room.m4a';
+  } else {
+    delete music.dataset.second;
+    music.src = 'assets/personal/music-1-room.m4a';
   }
+  music.currentTime = 0;
+  if (musicEnabled) startMusic();
 });
 const videos = document.querySelectorAll('.video-memory video');
 function loadVideo(video) {
@@ -393,6 +400,9 @@ function waitForTapToBegin() {
   if (loadingPrompt) loadingPrompt.hidden = false;
   const onBegin = () => {
     ['click', 'touchend', 'keydown'].forEach(t => window.removeEventListener(t, onBegin, true));
+    if (Number.isFinite(music.duration) && music.duration > 0 && (music.currentTime / music.duration) > 0.75) {
+      music.currentTime = 5;
+    }
     unlockAudio();
     finishLoading();
   };
@@ -438,7 +448,12 @@ function runPreloader() {
     .then(() => { tick(); });
 
   const musicPromise = new Promise(resolve => {
-    if (music.readyState >= 2) { tick(); resolve(); return; }
+    if (music.readyState >= 2) {
+      startMusic();
+      tick();
+      resolve();
+      return;
+    }
     let finished = false;
     const doneMusic = () => {
       if (finished) return;
@@ -446,6 +461,7 @@ function runPreloader() {
       music.removeEventListener('canplay', doneMusic);
       music.removeEventListener('loadeddata', doneMusic);
       music.removeEventListener('error', doneMusic);
+      startMusic();
       tick();
       resolve();
     };
@@ -464,13 +480,7 @@ function runPreloader() {
     settled = true;
     done = total;
     updateProgress();
-    startMusic().then(started => {
-      if (started) {
-        setTimeout(finishLoading, 250);
-      } else {
-        waitForTapToBegin();
-      }
-    });
+    waitForTapToBegin();
   });
 }
 

@@ -16,14 +16,34 @@ function chooseVoice() {
     if (voiceQueue.length > 1 && voiceQueue[voiceQueue.length - 1] === currentVoice) [voiceQueue[0], voiceQueue[voiceQueue.length - 1]] = [voiceQueue[voiceQueue.length - 1], voiceQueue[0]];
   }
   const voice = voiceQueue.pop();
-  if (voice.ended) voice.currentTime = 0;
+  voice.currentTime = 0;
   return voice;
 }
 let voiceEnabled = true, musicEnabled = true, scrollTimer, cueTimer;
 let voiceBlocked = false, musicBlocked = false;
-let lastCueAt = 0, lastCueY = -10000, cueActive = false, activeSpecial = null;
+let lastCueAt = 0, lastCueY = -10000, cueActive = false, cueToken = 0, activeSpecial = null;
 const VOICE_MAX = 0.18;
-voicePool.forEach(audio => { audio.muted = false; audio.volume = VOICE_MAX; });
+const MAX_CUE_MS = 4500;
+const FADE_OUT_MS = 900;
+const FADE_IN_MS = 600;
+voicePool.forEach(audio => {
+  audio.muted = false;
+  audio.volume = VOICE_MAX;
+  audio.addEventListener('timeupdate', () => {
+    if (!audio.paused && Number.isFinite(audio.duration) && audio.duration > 0) {
+      const remMs = (audio.duration - audio.currentTime) * 1000;
+      const targetFade = Math.min(FADE_OUT_MS, Math.round(audio.duration * 350));
+      if (remMs <= targetFade + 80 && fadeTargets.get(audio) !== 0) {
+        if (audio === currentVoice) {
+          cueActive = false;
+          clearTimeout(cueTimer);
+          clearTimeout(scrollTimer);
+        }
+        fadeOut(audio, Math.max(150, remMs));
+      }
+    }
+  });
+});
 const fadeJobs = new WeakMap();
 const fadeTargets = new WeakMap();
 music.volume = 0.035;
@@ -39,15 +59,36 @@ function ramp(audio, target, duration, onComplete) {
   }
   fadeJobs.set(audio, requestAnimationFrame(step));
 }
-function fadeIn(audio) {
+function fadeIn(audio, token) {
   if (!audio.paused && (!fadeJobs.has(audio) || fadeTargets.get(audio) === VOICE_MAX)) return;
   if (audio.paused) audio.volume = 0;
   const promise = audio.play();
-  if (promise && promise.then) promise.then(() => { voiceBlocked = false; voiceToggle.textContent = 'Voice on'; ramp(audio, VOICE_MAX, 700); }).catch(() => {
-    voiceBlocked = true; voiceToggle.textContent = 'Tap for voice'; cueActive = false; lastCueAt = 0; lastCueY = -10000;
+  if (promise && promise.then) promise.then(() => {
+    if (token !== cueToken || !cueActive || currentVoice !== audio) {
+      audio.pause();
+      audio.currentTime = 0;
+      return;
+    }
+    voiceBlocked = false;
+    voiceToggle.textContent = 'Voice on';
+    const durMs = Number.isFinite(audio.duration) && audio.duration > 0 ? Math.min(MAX_CUE_MS, audio.duration * 1000) : MAX_CUE_MS;
+    const fadeMs = Math.min(FADE_OUT_MS, Math.round(durMs * 0.35));
+    const holdMs = Math.max(200, durMs - fadeMs);
+    ramp(audio, VOICE_MAX, Math.min(FADE_IN_MS, holdMs));
+    clearTimeout(cueTimer);
+    cueTimer = setTimeout(() => endVoiceCue(fadeMs), holdMs);
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => endVoiceCue(fadeMs), Math.min(2200, holdMs));
+  }).catch(() => {
+    if (token !== cueToken) return;
+    voiceBlocked = true;
+    voiceToggle.textContent = 'Tap for voice';
+    cueActive = false;
+    lastCueAt = 0;
+    lastCueY = -10000;
   });
 }
-function fadeOut(audio, duration=900) {
+function fadeOut(audio, duration=FADE_OUT_MS) {
   if (!audio || audio.paused) return;
   ramp(audio, 0, duration, () => audio.pause());
 }
@@ -62,32 +103,47 @@ function retryBlockedSound(event) {
   if (event.target instanceof Element && event.target.closest('button,audio,video')) return;
   if (musicBlocked && musicEnabled) startMusic();
   if (voiceBlocked && voiceEnabled && currentVoice) {
-    voiceBlocked = false; fadeIn(currentVoice);
-    clearTimeout(cueTimer); cueTimer = setTimeout(endVoiceCue, 3600);
+    voiceBlocked = false;
+    cueActive = true;
+    const token = ++cueToken;
+    fadeIn(currentVoice, token);
   }
 }
 ['pointerdown','keydown','touchstart'].forEach(type => document.addEventListener(type, retryBlockedSound, {passive:true}));
-function endVoiceCue() {
+function endVoiceCue(fadeMs = FADE_OUT_MS) {
   cueActive = false;
+  cueToken++;
   clearTimeout(scrollTimer); clearTimeout(cueTimer);
-  if (currentVoice) fadeOut(currentVoice);
+  if (currentVoice) fadeOut(currentVoice, fadeMs);
 }
 window.addEventListener('scroll', () => {
   if (!voiceEnabled) return;
   if (!cueActive) {
     if (Date.now() - lastCueAt < 10000 || Math.abs(scrollY - lastCueY) < Math.max(700, innerHeight)) return;
     cueActive = true; lastCueAt = Date.now(); lastCueY = scrollY;
+    const token = ++cueToken;
     const previous = currentVoice;
     currentVoice = chooseVoice();
     if (previous && previous !== currentVoice) fadeOut(previous, 400);
-    fadeIn(currentVoice);
-    // 3.6 seconds of playback plus a 0.9 second fade makes a 4.5 second moment.
-    cueTimer = setTimeout(endVoiceCue, 3600);
+    fadeIn(currentVoice, token);
+  } else if (currentVoice && !currentVoice.paused) {
+    const durMs = Number.isFinite(currentVoice.duration) && currentVoice.duration > 0 ? Math.min(MAX_CUE_MS, currentVoice.duration * 1000) : MAX_CUE_MS;
+    const fadeMs = Math.min(FADE_OUT_MS, Math.round(durMs * 0.35));
+    const remBeforeFade = Math.max(0, durMs - fadeMs - currentVoice.currentTime * 1000);
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => endVoiceCue(fadeMs), Math.min(2200, remBeforeFade));
   }
-  clearTimeout(scrollTimer); scrollTimer = setTimeout(endVoiceCue, 2200);
 }, {passive:true});
 voiceToggle.addEventListener('click', () => {
-  if (voiceBlocked && voiceEnabled) { voiceBlocked = false; if (currentVoice) { fadeIn(currentVoice); clearTimeout(cueTimer); cueTimer = setTimeout(endVoiceCue, 3600); } return; }
+  if (voiceBlocked && voiceEnabled) {
+    voiceBlocked = false;
+    if (currentVoice) {
+      cueActive = true;
+      const token = ++cueToken;
+      fadeIn(currentVoice, token);
+    }
+    return;
+  }
   voiceEnabled = !voiceEnabled;
   voiceToggle.textContent = voiceEnabled ? 'Voice on' : 'Voice off';
   voiceToggle.setAttribute('aria-pressed', String(voiceEnabled));

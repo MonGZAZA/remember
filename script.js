@@ -1,52 +1,82 @@
-const story = document.querySelector('#story-audio');
 const music = document.querySelector('#music-audio');
 const voiceToggle = document.querySelector('#voice-toggle');
 const musicToggle = document.querySelector('#music-toggle');
+const loadingScreen = document.querySelector('#loading-screen');
+const loadingFill = document.querySelector('#loading-fill');
+const loadingStatus = document.querySelector('#loading-status');
+const loadingPrompt = document.querySelector('#loading-prompt');
+const scrollCue = document.querySelector('#scroll-cue');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const specialVoices = [...document.querySelectorAll('.special-voice')];
 const voicePool = [...document.querySelectorAll('.random-voice')];
-let voiceQueue = [], currentVoice = null;
-function chooseVoice() {
-  if (!voiceQueue.length) {
-    voiceQueue = [...voicePool];
-    for (let i = voiceQueue.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [voiceQueue[i], voiceQueue[j]] = [voiceQueue[j], voiceQueue[i]];
-    }
-    if (voiceQueue.length > 1 && voiceQueue[voiceQueue.length - 1] === currentVoice) [voiceQueue[0], voiceQueue[voiceQueue.length - 1]] = [voiceQueue[voiceQueue.length - 1], voiceQueue[0]];
-  }
-  const voice = voiceQueue.pop();
-  voice.currentTime = 0;
-  return voice;
-}
+const voiceSrcs = voicePool.map(audio => audio.getAttribute('src')).filter(Boolean);
+
+// Single shared audio element so one user gesture unlocks all scroll voice clips on mobile.
+const voiceAudio = new Audio();
+voiceAudio.preload = 'auto';
+voiceAudio.playsInline = true;
+voiceAudio.muted = false;
+
+let voiceQueue = [], currentVoice = null, lastVoiceSrc = null;
+let voiceUnlocked = false;
 let voiceEnabled = true, musicEnabled = true, scrollTimer, cueTimer;
 let voiceBlocked = false, musicBlocked = false;
-let lastCueAt = 0, lastCueY = -10000, cueActive = false, cueToken = 0, activeSpecial = null;
+let lastCueAt = 0, lastCueY = -10000, cueActive = false, cueToken = 0;
+let loadingFinished = false;
+let scrollCueTimer = null;
+let scheduleScriptUpdate = null;
+
 const VOICE_MAX = 0.18;
 const MAX_CUE_MS = 4500;
 const FADE_OUT_MS = 900;
 const FADE_IN_MS = 600;
-voicePool.forEach(audio => {
-  audio.muted = false;
-  audio.volume = VOICE_MAX;
-  audio.addEventListener('timeupdate', () => {
-    if (!audio.paused && Number.isFinite(audio.duration) && audio.duration > 0) {
-      const remMs = (audio.duration - audio.currentTime) * 1000;
-      const targetFade = Math.min(FADE_OUT_MS, Math.round(audio.duration * 350));
-      if (remMs <= targetFade + 80 && fadeTargets.get(audio) !== 0) {
-        if (audio === currentVoice) {
-          cueActive = false;
-          clearTimeout(cueTimer);
-          clearTimeout(scrollTimer);
-        }
-        fadeOut(audio, Math.max(150, remMs));
-      }
-    }
-  });
-});
+voiceAudio.volume = VOICE_MAX;
+music.volume = 0.035;
+
 const fadeJobs = new WeakMap();
 const fadeTargets = new WeakMap();
-music.volume = 0.035;
+
+function chooseVoiceSrc() {
+  if (!voiceSrcs.length) return null;
+  if (!voiceQueue.length) {
+    voiceQueue = [...voiceSrcs];
+    for (let i = voiceQueue.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [voiceQueue[i], voiceQueue[j]] = [voiceQueue[j], voiceQueue[i]];
+    }
+    if (voiceQueue.length > 1 && voiceQueue[voiceQueue.length - 1] === lastVoiceSrc) {
+      [voiceQueue[0], voiceQueue[voiceQueue.length - 1]] = [voiceQueue[voiceQueue.length - 1], voiceQueue[0]];
+    }
+  }
+  const src = voiceQueue.pop();
+  lastVoiceSrc = src;
+  return src;
+}
+
+function chooseVoice() {
+  const src = chooseVoiceSrc();
+  if (!src) return voiceAudio;
+  voiceAudio.pause();
+  voiceAudio.src = src;
+  voiceAudio.currentTime = 0;
+  return voiceAudio;
+}
+
+voiceAudio.addEventListener('timeupdate', () => {
+  if (!voiceAudio.paused && Number.isFinite(voiceAudio.duration) && voiceAudio.duration > 0) {
+    const remMs = (voiceAudio.duration - voiceAudio.currentTime) * 1000;
+    const targetFade = Math.min(FADE_OUT_MS, Math.round(voiceAudio.duration * 350));
+    if (remMs <= targetFade + 80 && fadeTargets.get(voiceAudio) !== 0) {
+      if (voiceAudio === currentVoice) {
+        cueActive = false;
+        clearTimeout(cueTimer);
+        clearTimeout(scrollTimer);
+      }
+      fadeOut(voiceAudio, Math.max(150, remMs));
+    }
+  }
+});
+
 function ramp(audio, target, duration, onComplete) {
   const prior = fadeJobs.get(audio); if (prior) cancelAnimationFrame(prior);
   fadeTargets.set(audio, target);
@@ -59,6 +89,7 @@ function ramp(audio, target, duration, onComplete) {
   }
   fadeJobs.set(audio, requestAnimationFrame(step));
 }
+
 function fadeIn(audio, token) {
   if (!audio.paused && (!fadeJobs.has(audio) || fadeTargets.get(audio) === VOICE_MAX)) return;
   if (audio.paused) audio.volume = 0;
@@ -69,6 +100,7 @@ function fadeIn(audio, token) {
       audio.currentTime = 0;
       return;
     }
+    voiceUnlocked = true;
     voiceBlocked = false;
     voiceToggle.textContent = 'Voice on';
     const durMs = Number.isFinite(audio.duration) && audio.duration > 0 ? Math.min(MAX_CUE_MS, audio.duration * 1000) : MAX_CUE_MS;
@@ -88,20 +120,70 @@ function fadeIn(audio, token) {
     lastCueY = -10000;
   });
 }
+
 function fadeOut(audio, duration=FADE_OUT_MS) {
   if (!audio || audio.paused) return;
   ramp(audio, 0, duration, () => audio.pause());
 }
+
 function startMusic() {
-  const result = music.play();
-  if (result && result.then) result.then(() => { musicBlocked = false; musicToggle.textContent = 'Music on'; }).catch(() => {
-    musicBlocked = true; musicToggle.textContent = 'Tap for music';
-  });
+  if (!musicEnabled) return Promise.resolve(false);
+  try {
+    const result = music.play();
+    if (result && result.then) {
+      return result.then(() => {
+        musicBlocked = false;
+        musicToggle.textContent = 'Music on';
+        return true;
+      }).catch(() => {
+        musicBlocked = true;
+        musicToggle.textContent = 'Tap for music';
+        return false;
+      });
+    }
+    musicBlocked = false;
+    musicToggle.textContent = 'Music on';
+    return Promise.resolve(true);
+  } catch (_) {
+    musicBlocked = true;
+    musicToggle.textContent = 'Tap for music';
+    return Promise.resolve(false);
+  }
 }
-startMusic();
+
+function unlockAudio() {
+  if (musicEnabled) startMusic();
+  if (!voiceUnlocked && voiceSrcs.length && !cueActive) {
+    voiceUnlocked = true;
+    voiceAudio.muted = true;
+    if (!voiceAudio.getAttribute('src')) voiceAudio.src = voiceSrcs[0];
+    const p = voiceAudio.play();
+    if (p && p.then) {
+      p.then(() => {
+        voiceAudio.pause();
+        voiceAudio.currentTime = 0;
+        voiceAudio.muted = false;
+        voiceAudio.volume = VOICE_MAX;
+        voiceBlocked = false;
+        voiceToggle.textContent = 'Voice on';
+      }).catch(() => {
+        voiceAudio.muted = false;
+        voiceAudio.volume = VOICE_MAX;
+        voiceUnlocked = false;
+      });
+    } else {
+      voiceAudio.pause();
+      voiceAudio.currentTime = 0;
+      voiceAudio.muted = false;
+      voiceAudio.volume = VOICE_MAX;
+    }
+  }
+}
+
 function retryBlockedSound(event) {
   if (event.target instanceof Element && event.target.closest('button,audio,video')) return;
   if (musicBlocked && musicEnabled) startMusic();
+  if (!voiceUnlocked && voiceEnabled) unlockAudio();
   if (voiceBlocked && voiceEnabled && currentVoice) {
     voiceBlocked = false;
     cueActive = true;
@@ -109,22 +191,29 @@ function retryBlockedSound(event) {
     fadeIn(currentVoice, token);
   }
 }
-['pointerdown','keydown','touchstart'].forEach(type => document.addEventListener(type, retryBlockedSound, {passive:true}));
+['keydown','touchend','click'].forEach(type => document.addEventListener(type, retryBlockedSound, {passive:true}));
+
 function endVoiceCue(fadeMs = FADE_OUT_MS) {
   cueActive = false;
   cueToken++;
   clearTimeout(scrollTimer); clearTimeout(cueTimer);
   if (currentVoice) fadeOut(currentVoice, fadeMs);
 }
+
 window.addEventListener('scroll', () => {
+  if (!loadingFinished) return;
+  if (scrollCue && scrollCue.classList.contains('is-visible') && scrollY > 80) {
+    scrollCue.classList.remove('is-visible');
+    clearTimeout(scrollCueTimer);
+  }
   if (!voiceEnabled) return;
   if (!cueActive) {
     if (Date.now() - lastCueAt < 10000 || Math.abs(scrollY - lastCueY) < Math.max(700, innerHeight)) return;
     cueActive = true; lastCueAt = Date.now(); lastCueY = scrollY;
     const token = ++cueToken;
     const previous = currentVoice;
+    if (previous && previous !== voiceAudio) fadeOut(previous, 400);
     currentVoice = chooseVoice();
-    if (previous && previous !== currentVoice) fadeOut(previous, 400);
     fadeIn(currentVoice, token);
   } else if (currentVoice && !currentVoice.paused) {
     const durMs = Number.isFinite(currentVoice.duration) && currentVoice.duration > 0 ? Math.min(MAX_CUE_MS, currentVoice.duration * 1000) : MAX_CUE_MS;
@@ -134,6 +223,7 @@ window.addEventListener('scroll', () => {
     scrollTimer = setTimeout(() => endVoiceCue(fadeMs), Math.min(2200, remBeforeFade));
   }
 }, {passive:true});
+
 voiceToggle.addEventListener('click', () => {
   if (voiceBlocked && voiceEnabled) {
     voiceBlocked = false;
@@ -141,6 +231,8 @@ voiceToggle.addEventListener('click', () => {
       cueActive = true;
       const token = ++cueToken;
       fadeIn(currentVoice, token);
+    } else {
+      unlockAudio();
     }
     return;
   }
@@ -239,7 +331,7 @@ if (scriptBeats.length && !reduceMotion.matches && typeof Intl.Segmenter === 'fu
       marks.forEach(mark => mark.element.classList.toggle('is-lit', count > 0 && count >= mark.after));
     }
   }
-  function scheduleScriptUpdate() { if (!scheduled) { scheduled = true; requestAnimationFrame(updateScriptHighlights); } }
+  scheduleScriptUpdate = function () { if (!scheduled) { scheduled = true; requestAnimationFrame(updateScriptHighlights); } };
   addEventListener('scroll', scheduleScriptUpdate, {passive:true});
   addEventListener('resize', scheduleScriptUpdate);
   scheduleScriptUpdate();
@@ -262,3 +354,111 @@ if ('ResizeObserver' in window) {
   });
   streams.forEach(grid => { grid.classList.add('is-grid'); grid.querySelectorAll(':scope > .stream-item').forEach(item => itemObserver.observe(item)); });
 }
+
+// Preload images, posters, fonts, and music before revealing the journey + 3s scroll cue.
+function showScrollCue() {
+  if (!scrollCue) return;
+  scrollCue.classList.add('is-visible');
+  clearTimeout(scrollCueTimer);
+  scrollCueTimer = setTimeout(() => {
+    scrollCue.classList.remove('is-visible');
+  }, 3000);
+}
+
+function finishLoading() {
+  if (loadingFinished) return;
+  loadingFinished = true;
+  if (loadingScreen) loadingScreen.classList.add('is-hidden');
+  document.body.classList.remove('is-loading');
+  try { window.scrollTo({top: 0, left: 0, behavior: 'instant'}); } catch (_) { window.scrollTo(0, 0); }
+  if (typeof scheduleScriptUpdate === 'function') scheduleScriptUpdate();
+  showScrollCue();
+}
+
+function waitForTapToBegin() {
+  if (loadingStatus) loadingStatus.textContent = 'Ready';
+  if (loadingPrompt) loadingPrompt.hidden = false;
+  const onBegin = () => {
+    ['click', 'touchend', 'keydown'].forEach(t => window.removeEventListener(t, onBegin, true));
+    unlockAudio();
+    finishLoading();
+  };
+  ['click', 'touchend', 'keydown'].forEach(t => window.addEventListener(t, onBegin, {capture: true, passive: true}));
+}
+
+function runPreloader() {
+  if (!loadingScreen) {
+    loadingFinished = true;
+    startMusic();
+    showScrollCue();
+    return;
+  }
+  const urls = new Set();
+  document.querySelectorAll('img[src]').forEach(img => {
+    const u = img.getAttribute('src');
+    if (u) urls.add(u);
+  });
+  document.querySelectorAll('video[poster]').forEach(v => {
+    const u = v.getAttribute('poster');
+    if (u) urls.add(u);
+  });
+  const total = urls.size + 2; // images/posters + fonts + music
+  let done = 0;
+  let settled = false;
+
+  const updateProgress = () => {
+    const pct = Math.min(100, Math.round((done / Math.max(1, total)) * 100));
+    if (loadingFill) loadingFill.style.width = `${pct}%`;
+    if (loadingStatus && !settled) loadingStatus.textContent = `Gathering memories… ${pct}%`;
+  };
+  const tick = () => { done = Math.min(total, done + 1); updateProgress(); };
+
+  const imagePromises = [...urls].map(url => new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => { tick(); resolve(); };
+    img.onerror = () => { tick(); resolve(); };
+    img.src = url;
+  }));
+
+  const fontsPromise = (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve())
+    .catch(() => {})
+    .then(() => { tick(); });
+
+  const musicPromise = new Promise(resolve => {
+    if (music.readyState >= 2) { tick(); resolve(); return; }
+    let finished = false;
+    const doneMusic = () => {
+      if (finished) return;
+      finished = true;
+      music.removeEventListener('canplay', doneMusic);
+      music.removeEventListener('loadeddata', doneMusic);
+      music.removeEventListener('error', doneMusic);
+      tick();
+      resolve();
+    };
+    music.addEventListener('canplay', doneMusic, {once: true});
+    music.addEventListener('loadeddata', doneMusic, {once: true});
+    music.addEventListener('error', doneMusic, {once: true});
+    try { music.load(); } catch (_) {}
+    setTimeout(doneMusic, 5000);
+  });
+
+  const allReady = Promise.all([...imagePromises, fontsPromise, musicPromise]);
+  const safety = new Promise(resolve => setTimeout(resolve, 12000));
+
+  Promise.race([allReady, safety]).then(() => {
+    if (settled) return;
+    settled = true;
+    done = total;
+    updateProgress();
+    startMusic().then(started => {
+      if (started) {
+        setTimeout(finishLoading, 250);
+      } else {
+        waitForTapToBegin();
+      }
+    });
+  });
+}
+
+runPreloader();

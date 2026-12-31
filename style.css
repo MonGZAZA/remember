@@ -92,3 +92,29 @@ body:has(#letter:target){overflow:auto;height:auto}.continue-button{position:rel
 
 /* Keep this short opening thought together on one line. */
 .chapter:first-child .chapter-heading h3.thai-quote{font-size:clamp(12px,3vw,40px);white-space:nowrap}
+
+/* Preloader, 3-second scroll cue, and mobile viewport safety. */
+html,body{overflow-x:clip}
+body.landing-page{overflow:hidden;height:100svh}
+body.landing-page .hero{height:100svh;min-height:100svh;max-height:none;padding:32px 7%}
+body.is-loading{overflow:hidden;height:100svh}
+
+.loading-screen{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:32px;background:var(--deep);color:var(--white);text-align:center;opacity:1;visibility:visible;transition:opacity .65s ease,visibility .65s ease}
+.loading-screen.is-hidden{opacity:0;visibility:hidden;pointer-events:none}
+.loading-inner{width:min(100%,320px)}
+.loading-title{font:400 clamp(42px,8vw,64px)/1.05 'DM Serif Display',serif;letter-spacing:-.035em;margin:0 0 28px;color:var(--white)}
+.loading-bar{width:100%;height:2px;background:#ffffff24;border-radius:2px;overflow:hidden}
+#loading-fill{display:block;width:0%;height:100%;background:var(--yellow);transition:width .25s ease}
+.loading-status{margin:16px 0 0;font:13px/1.4 'DM Sans',sans-serif;color:#c4d0d0}
+.loading-prompt{display:inline-block;margin-top:24px;padding:12px 28px;border:1px solid #a7b9b6;border-radius:40px;background:transparent;color:#f4f4ed;font:13px 'DM Sans',sans-serif;cursor:pointer;transition:background .2s,color .2s}
+.loading-prompt[hidden]{display:none}
+.loading-prompt:hover,.loading-prompt:focus-visible{background:#f4f4ed;color:#182b34}
+
+.scroll-cue{position:fixed;left:50%;bottom:max(76px,calc(env(safe-area-inset-bottom) + 64px));transform:translateX(-50%);z-index:12;display:flex;flex-direction:column;align-items:center;gap:10px;color:#263942;font:12px/1 'DM Sans',sans-serif;letter-spacing:.08em;text-transform:uppercase;pointer-events:none;opacity:0;transition:opacity .6s ease}
+.scroll-cue.is-visible{opacity:.85}
+.scroll-cue-line{display:block;width:1px;height:34px;background:#26394299;transform-origin:top;animation:scrollCuePulse 1.6s ease-in-out infinite}
+@keyframes scrollCuePulse{0%,100%{transform:scaleY(.55);opacity:.45}50%{transform:scaleY(1);opacity:1}}
+
+@media(max-width:700px){.voice-player{bottom:max(10px,env(safe-area-inset-bottom));right:10px;max-width:calc(100vw - 20px)}}
+@media(max-width:390px){.chapter:first-child .chapter-heading h3.thai-quote{font-size:clamp(11px,2.75vw,15px);white-space:normal}}
+@media(prefers-reduced-motion:reduce){.loading-screen,.scroll-cue,#loading-fill{transition:none}.scroll-cue-line{animation:none}}

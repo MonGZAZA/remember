@@ -30,8 +30,20 @@ const VOICE_MAX = 0.18;
 const MAX_CUE_MS = 4500;
 const FADE_OUT_MS = 900;
 const FADE_IN_MS = 600;
+const MIN_MUSIC_BEFORE_VOICE_SEC = 5;
+let musicReadyForVoice = false;
 voiceAudio.volume = VOICE_MAX;
 music.volume = 0.035;
+
+music.addEventListener('timeupdate', () => {
+  if (!musicReadyForVoice && (music.dataset.second === 'true' || music.currentTime > MIN_MUSIC_BEFORE_VOICE_SEC)) {
+    musicReadyForVoice = true;
+  }
+});
+
+function canPlayVoice() {
+  return musicReadyForVoice || music.dataset.second === 'true' || music.currentTime > MIN_MUSIC_BEFORE_VOICE_SEC;
+}
 
 const fadeJobs = new WeakMap();
 const fadeTargets = new WeakMap();
@@ -184,7 +196,7 @@ function retryBlockedSound(event) {
   if (event.target instanceof Element && event.target.closest('button,audio,video')) return;
   if (musicBlocked && musicEnabled) startMusic();
   if (!voiceUnlocked && voiceEnabled) unlockAudio();
-  if (voiceBlocked && voiceEnabled && currentVoice) {
+  if (voiceBlocked && voiceEnabled && currentVoice && canPlayVoice()) {
     voiceBlocked = false;
     cueActive = true;
     const token = ++cueToken;
@@ -208,6 +220,7 @@ window.addEventListener('scroll', () => {
   }
   if (!voiceEnabled) return;
   if (!cueActive) {
+    if (!canPlayVoice()) return;
     if (Date.now() - lastCueAt < 10000 || Math.abs(scrollY - lastCueY) < Math.max(700, innerHeight)) return;
     cueActive = true; lastCueAt = Date.now(); lastCueY = scrollY;
     const token = ++cueToken;
